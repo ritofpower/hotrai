@@ -275,6 +275,10 @@ body.sv-drag{user-select:none;-webkit-user-select:none;cursor:grabbing}
 .svprev{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--bg);margin:10px 0 4px}
 .svprev .t1{font-size:17px}
 .sheet .seg{margin-top:8px}
+.svio{margin-top:26px;border-top:1px solid var(--line);padding-top:4px}
+.svio .chips .chip,.svio-chips .chip{display:inline-flex;align-items:center;gap:6px;padding:7px 13px}
+.svio .chip svg,.svio-chips .chip svg{width:16px;height:16px;flex:none}
+.cpbig.warn b{color:var(--vin)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media (prefers-reduced-motion: reduce){*{transition:none!important;scroll-behavior:auto!important}}
 </style>
@@ -344,6 +348,7 @@ body.sv-drag{user-select:none;-webkit-user-select:none;cursor:grabbing}
     <div class="sheet-body" id="shB"></div>
   </div>
 </div>
+<input type="file" id="svFile" accept=".json,application/json,text/plain" hidden>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <div class="sr" id="live" aria-live="polite"></div>
 
@@ -1478,7 +1483,7 @@ const ICON_DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 const ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 const ICON_SORT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></svg>';
 const QUOTE_MAX = 20000;
-const svId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const svId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function svPersist() { LS.set('saved', S.saved); LS.set('sets', S.sets); }
 function svName(x) { return x.quote ? 'บางส่วนของ' + x.title : (x.num ? x.num + '. ' : '') + x.title; }
 function svSame(a, b) { return a.ed === b.ed && a.v === b.v && a.pt === b.pt && a.it === b.it && (a.quote || '') === (b.quote || ''); }
@@ -1584,6 +1589,7 @@ function renderSavedView() {
   let h = `<div class="vhead"><button class="back" data-act="view" data-v="home">‹ หน้าแรก</button><h2>พระสูตรที่บันทึก</h2><span class="n">${n.toLocaleString()} รายการ</span><span class="grow"></span>${reorderBtn(n)}</div>${reorderNote()}`;
   h += n ? svListHTML('saved', S.saved, x => svItemBody(x, 0), 'sv-open')
          : '<p class="note">ยังไม่มีพระสูตรที่บันทึก · เปิดอ่านพระสูตรแล้วแตะ “บันทึก” ที่แถบล่าง ถ้าลากเลือกข้อความไว้ จะบันทึกเฉพาะส่วนนั้น</p>';
+  if (!S.reorder) h += svIoHTML();
   $('#main').innerHTML = h;
 }
 function renderSetsView() {
@@ -1592,6 +1598,7 @@ function renderSetsView() {
   if (!S.reorder) h += `<form class="svnew" data-form="set-new"><input class="field" name="n" maxlength="80" placeholder="ชื่อชุดใหม่ เช่น บทสวดเช้า" aria-label="ชื่อชุดใหม่" enterkeyhint="done"><button class="go" type="submit">สร้างชุดใหม่</button></form>`;
   const body = st => `<div class="t1">${H(st.name)}</div><div class="loc"><span>${st.items.length.toLocaleString()} รายการ</span>${st.items.length ? `<span>${H(st.items.slice(0, 3).map(svName).join(' · '))}${st.items.length > 3 ? ' …' : ''}</span>` : ''}</div>`;
   h += n ? svListHTML('sets', S.sets, body, 'set-open') : '<p class="note">ยังไม่มีชุด สร้างชุดแล้วเพิ่มพระสูตรจากปุ่ม “บันทึก” ในหน้าอ่าน เรียงลำดับได้เหมือนเพลย์ลิสต์</p>';
+  if (!S.reorder) h += svIoHTML();
   $('#main').innerHTML = h;
 }
 function renderSetView() {
@@ -1661,6 +1668,84 @@ document.addEventListener('submit', e => {
   else if (f.dataset.form === 'set-name') { const st = curSet(); if (st) { st.name = name; svPersist(); toast('เปลี่ยนชื่อชุดแล้ว'); renderHome(); } }
 });
 
+// ---------- export / import of saved suttas and sets (one JSON file, to move them to another browser or device) ----------
+const ICON_DL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>';
+const ICON_UL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg>';
+function svIoChips() { return `<button class="chip" data-act="sv-export">${ICON_DL}ส่งออกเป็นไฟล์</button><button class="chip" data-act="sv-import">${ICON_UL}นำเข้าจากไฟล์</button>`; }
+function svIoHTML() {
+  return `<div class="svio"><div class="lbl">ย้ายไปเครื่องหรือเบราว์เซอร์อื่น</div><div class="chips">${svIoChips()}</div>
+    <p class="note">ไฟล์เดียวรวมทั้งพระสูตรที่บันทึกและพระสูตรชุด รายการเก็บไว้ในเบราว์เซอร์นี้เท่านั้น ส่งออกเก็บไว้กันหายได้</p></div>`;
+}
+function svExport() {
+  if (!S.saved.length && !S.sets.length) { toast('ยังไม่มีรายการที่บันทึกให้ส่งออก'); return; }
+  const data = { app: 'hotrai', kind: 'saved', version: 1, exported: new Date().toISOString(), saved: S.saved, sets: S.sets };
+  const d = new Date(), ymd = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = url; a.download = `hotrai-saved-${ymd}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast(`ส่งออกพระสูตรที่บันทึก ${S.saved.length.toLocaleString()} รายการ และ ${S.sets.length.toLocaleString()} ชุดแล้ว`, 4200);
+}
+// Keep only known fields of the right type, with fresh ids, so a hand-edited or foreign file cannot break the lists.
+function svClean(x) {
+  if (!x || typeof x !== 'object') return null;
+  const int = (n, a, b) => Number.isInteger(n) && n >= a && n <= b, str = (t, n) => typeof t === 'string' ? t.slice(0, n) : '';
+  if ((x.ed !== 'th' && x.ed !== 'pali') || !int(x.v, 1, 45) || !int(x.it, 0, 99999) || !int(x.pt, 1, 99) || typeof x.title !== 'string' || !x.title.trim()) return null;
+  const o = { id: svId(), at: Number.isFinite(x.at) ? x.at : Date.now(), ed: x.ed, v: x.v, it: x.it, pt: x.pt, i: Number.isInteger(x.i) ? x.i : null,
+              num: str(x.num, 20), title: str(x.title, 300), type: str(x.type, 40), code: str(x.code, 20) };
+  if (typeof x.quote === 'string' && x.quote.trim()) o.quote = x.quote.slice(0, QUOTE_MAX);
+  return o;
+}
+function svParse(text) {
+  let d; try { d = JSON.parse(text); } catch (e) { return null; }
+  if (!d || d.app !== 'hotrai' || d.kind !== 'saved' || !Array.isArray(d.saved) || !Array.isArray(d.sets)) return null;
+  let total = d.saved.length;
+  const saved = d.saved.map(svClean).filter(Boolean), sets = [];
+  for (const st of d.sets) {
+    if (!st || typeof st.name !== 'string' || !st.name.trim() || !Array.isArray(st.items)) { total++; continue; }
+    total += st.items.length;
+    sets.push({ id: svId(), name: st.name.replace(/\s+/g, ' ').trim().slice(0, 80), at: Number.isFinite(st.at) ? st.at : Date.now(), items: st.items.map(svClean).filter(Boolean) });
+  }
+  const kept = saved.length + sets.reduce((a, st) => a + st.items.length, 0);
+  return { saved, sets, skipped: total - kept };
+}
+async function svReadFile(file) {
+  let text = '';
+  try { text = await file.text(); } catch (e) { toast('อ่านไฟล์ไม่สำเร็จ'); return; }
+  const imp = svParse(text);
+  if (!imp) { toast('ไฟล์นี้ไม่ใช่ไฟล์ที่ส่งออกจากหอไตร', 3600); return; }
+  if (!imp.saved.length && !imp.sets.length) { toast('ไม่พบรายการในไฟล์นี้'); return; }
+  S.svImp = imp;
+  if (!S.saved.length && !S.sets.length) { svImport('merge'); return; }
+  const nIn = imp.sets.reduce((a, st) => a + st.items.length, 0);
+  openSheet('นำเข้ารายการที่บันทึก', `
+    <p class="note">ไฟล์ <b>${H(file.name)}</b> มีพระสูตรที่บันทึก ${imp.saved.length.toLocaleString()} รายการ และพระสูตรชุด ${imp.sets.length.toLocaleString()} ชุด (${nIn.toLocaleString()} รายการ)${imp.skipped ? ` · ข้าม ${imp.skipped.toLocaleString()} รายการที่อ่านไม่ได้` : ''}</p>
+    <div class="cpgrid">
+      <button class="cpbig" data-act="sv-imp" data-m="merge"><b>รวมกับของเดิม</b><span>เพิ่มเฉพาะที่ยังไม่มี ชุดที่ชื่อตรงกันจะรวมเป็นชุดเดียว</span></button>
+      <button class="cpbig warn" data-act="sv-imp" data-m="replace"><b>แทนที่ทั้งหมด</b><span>ลบของเดิม (${S.saved.length.toLocaleString()} รายการ, ${S.sets.length.toLocaleString()} ชุด) แล้วใช้ตามไฟล์</span></button>
+    </div>`);
+}
+function svImport(mode) {
+  const imp = S.svImp; if (!imp) return;
+  S.svImp = null;
+  let msg;
+  if (mode === 'replace') {
+    S.saved = imp.saved; S.sets = imp.sets;
+    msg = `แทนที่ด้วยรายการจากไฟล์แล้ว · ${S.saved.length.toLocaleString()} รายการ, ${S.sets.length.toLocaleString()} ชุด`;
+  } else {
+    let add = 0, newSets = 0;
+    for (const x of imp.saved) if (!S.saved.some(y => svSame(y, x))) { S.saved.push(x); add++; }
+    for (const st of imp.sets) {
+      const t = S.sets.find(y => y.name === st.name);
+      if (!t) { S.sets.push(st); newSets++; add += st.items.length; continue; }
+      for (const x of st.items) if (!t.items.some(y => svSame(y, x))) { t.items.push(x); add++; }
+    }
+    msg = add || newSets ? `นำเข้าแล้ว · เพิ่มใหม่ ${add.toLocaleString()} รายการ${newSets ? `, ชุดใหม่ ${newSets.toLocaleString()} ชุด` : ''}` : 'นำเข้าแล้ว · ทุกรายการมีอยู่แล้ว ไม่มีอะไรเพิ่ม';
+  }
+  svPersist(); closeSheet(); toast(msg, 4200);
+  if (!S.q.trim() && S.view !== 'home') renderHome();
+}
+
 // ---------- sheets ----------
 function openSheet(title, body) { $('#shT').textContent = title; $('#shB').innerHTML = body; $('#sheet').hidden = false; $('#shB').scrollTop = 0; }
 function closeSheet() { $('#sheet').hidden = true; }
@@ -1696,6 +1781,9 @@ function openSettings() {
     <p class="note">ดาวน์โหลดทุกเล่มเก็บไว้ในเบราว์เซอร์นี้ ค้นได้ทันทีแม้เน็ตช้า</p>
     <div class="chips"><button class="chip" data-act="dl" data-ed="th">ฉบับหลวง ${SIZE_MB.th} MB</button><button class="chip" data-act="dl" data-ed="pali">บาลีสยามรัฐ ${SIZE_MB.pali} MB</button><button class="chip" data-act="clearcache">ล้างข้อมูลที่เก็บไว้</button></div>
     <p class="status" id="dlStatus"></p>
+    <div class="lbl">พระสูตรที่บันทึกและพระสูตรชุด</div>
+    <p class="note" style="margin-top:0">เก็บไว้ในเบราว์เซอร์นี้ ส่งออกเป็นไฟล์เพื่อสำรองหรือย้ายไปเครื่องอื่น แล้วนำเข้าที่เครื่องนั้น</p>
+    <div class="chips svio-chips">${svIoChips()}</div>
     <div class="lbl">เกี่ยวกับข้อมูล</div>
     <p class="note">ข้อความพระไตรปิฎกภาษาไทย ฉบับหลวง และบาลีฉบับสยามรัฐ จากฐานข้อมูลเปิด D‑Tipitaka ซึ่งรวบรวมจากโปรแกรม E‑Tipitaka · เลขข้อ (ข้อ) ตรงกับ 84000.org ใช้อ้างอิงข้ามกันได้ ส่วนเลขหน้าเป็นของฉบับดิจิทัลนี้และอาจไม่ตรงกับหน้าใน 84000.org · ชื่อพระสูตรสกัดจากหัวข้อในตัวบท อาจตกหล่นบางหัวข้อ</p>
     <div class="lbl">คัดลอกทั้งพระสูตร</div>
@@ -1730,6 +1818,7 @@ $('#sform').addEventListener('submit', e => {
 });
 document.addEventListener('input', e => { if (e.target.id === 'tocF') $('#tocL').innerHTML = tocRows(+e.target.dataset.v, e.target.value); });
 document.addEventListener('change', e => {
+  if (e.target.id === 'svFile') { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) svReadFile(f); return; }
   if (e.target.id === 'cpClean') { S.cpClean = e.target.checked; LS.set('cpClean', S.cpClean); S.cpDone = new Set(); renderCopySheet(); }
 });
 function goRef(ref) {
@@ -1864,6 +1953,9 @@ document.addEventListener('click', async e => {
       const [gone] = arr.splice(k, 1); svPersist(); renderHome(); toast(`ลบ “${svName(gone)}” ออกแล้ว`); break;
     }
     case 'set-del': openSetDel(); break;
+    case 'sv-export': svExport(); break;
+    case 'sv-import': $('#svFile').click(); break;
+    case 'sv-imp': svImport(b.dataset.m); break;
     case 'set-del-yes': {
       const st = curSet(); if (!st) break;
       S.sets = S.sets.filter(y => y.id !== st.id); svPersist(); closeSheet();
