@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "hotrai": {
+      "command": "node",
+      "args": ["mcp/hotrai-mcp.mjs"]
+    }
+  }
+}
