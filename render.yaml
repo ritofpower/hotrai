@@ -1,0 +1,13 @@
+# Render Blueprint: runs the หอไตร MCP server on the public internet, so claude.ai (web and mobile)
+# can use it as a custom connector at https://<service>.onrender.com/mcp. Setup steps: mcp/README.md
+services:
+  - type: web
+    name: hotrai-mcp
+    runtime: node
+    plan: free
+    buildCommand: node --version
+    startCommand: node mcp/hotrai-mcp.mjs --http
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

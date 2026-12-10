@@ -2,7 +2,8 @@
 // หอไตร MCP server: lets an AI search and read the Thai Tipitaka (ฉบับหลวง) and the Pali Siam Rath edition
 // with as few tokens as possible: compact one-line results, then only the passage it needs.
 //
-// No dependencies (Node 18+). Speaks MCP over stdio (newline-delimited JSON-RPC).
+// No dependencies (Node 18+). Speaks MCP over stdio (newline-delimited JSON-RPC), or over HTTP with --http
+// (POST /mcp, for claude.ai web and mobile once deployed on a public host; see mcp/README.md).
 // The search and text logic is the website's own: the block between /*CORE-START*/ and /*CORE-END*/
 // in index.html is loaded as is, so the AI and the website always agree.
 //
@@ -298,21 +299,69 @@ async function handle(msg) {
     default: return { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } };
   }
 }
-let buf = '', pending = 0, ended = false;
-const maybeExit = () => { if (ended && !pending) process.exit(0); };
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => {
-  buf += chunk; let nl;
-  while ((nl = buf.indexOf('\n')) >= 0) {
-    const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
-    if (!line) continue;
-    let msg; try { msg = JSON.parse(line); } catch (e) { send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); continue; }
-    const list = Array.isArray(msg) ? msg : [msg];
-    pending++;
-    Promise.all(list.map(m => handle(m).catch(e => ({ jsonrpc: '2.0', id: m && m.id, error: { code: -32603, message: String(e && e.message || e) } }))))
-      .then(rs => { rs = rs.filter(Boolean); if (rs.length) send(Array.isArray(msg) ? rs : rs[0]); })
-      .finally(() => { pending--; maybeExit(); });
-  }
-});
-process.stdin.on('end', () => { ended = true; maybeExit(); });   // answer what is still running, then leave
-log(`หอไตร MCP ${VERSION} · data: ${BASE}`);
+// One JSON-RPC message or batch in, its answer (or null for notifications only) out.
+async function answer(msg) {
+  const list = Array.isArray(msg) ? msg : [msg];
+  const rs = (await Promise.all(list.map(m => handle(m).catch(e => ({ jsonrpc: '2.0', id: m && m.id, error: { code: -32603, message: String(e && e.message || e) } })))))
+    .filter(Boolean);
+  return rs.length ? (Array.isArray(msg) ? rs : rs[0]) : null;
+}
+
+if (process.argv.includes('--http')) serveHttp(); else serveStdio();
+
+function serveStdio() {
+  let buf = '', pending = 0, ended = false;
+  const maybeExit = () => { if (ended && !pending) process.exit(0); };
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', chunk => {
+    buf += chunk; let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+      if (!line) continue;
+      let msg; try { msg = JSON.parse(line); } catch (e) { send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); continue; }
+      pending++;
+      answer(msg).then(r => { if (r) send(r); }).finally(() => { pending--; maybeExit(); });
+    }
+  });
+  process.stdin.on('end', () => { ended = true; maybeExit(); });   // answer what is still running, then leave
+  log(`หอไตร MCP ${VERSION} · stdio · data: ${BASE}`);
+}
+
+// ---------- MCP over HTTP (Streamable HTTP, stateless, JSON answers) for claude.ai web and mobile ----------
+// POST /mcp takes a JSON-RPC message and answers with JSON; there are no sessions and no server-initiated stream.
+// The data is public and read-only, so there is no login; any origin may call it.
+async function serveHttp() {
+  const http = await import('node:http');
+  const port = +process.env.PORT || 8787, host = process.env.HOST || '0.0.0.0';
+  const HEAD = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization, Mcp-Protocol-Version, Mcp-Session-Id', 'Cache-Control': 'no-store' };
+  const reply = (res, code, body, type) => {
+    res.writeHead(code, { ...HEAD, ...(body != null ? { 'Content-Type': type || 'application/json; charset=utf-8' } : {}), ...(code === 405 ? { Allow: 'POST, OPTIONS' } : {}) });
+    res.end(body == null ? undefined : typeof body === 'string' ? body : JSON.stringify(body));
+  };
+  const server = http.createServer(async (req, res) => {
+    const p = new URL(req.url, 'http://localhost').pathname.replace(/\/+$/, '') || '/';
+    if (req.method === 'OPTIONS') return reply(res, 204);
+    if (p === '/' || p === '/health') {
+      let st = 'กำลังโหลดข้อมูล';
+      try { await Promise.race([init(), new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 50))]); st = `พร้อม · ${IX.E.length} หัวข้อ`; } catch (e) { /* still loading */ }
+      return reply(res, 200, `หอไตร MCP ${VERSION} · ${st}\nเพิ่มใน claude.ai เป็น custom connector ด้วย URL: https://${req.headers.host || 'host'}/mcp\n`, 'text/plain; charset=utf-8');
+    }
+    if (p !== '/mcp') return reply(res, 404, { error: 'not found · MCP endpoint is /mcp' });
+    if (req.method !== 'POST') return reply(res, 405);
+    let size = 0; const chunks = [];
+    try {
+      for await (const c of req) { size += c.length; if (size > 1e6) return reply(res, 413, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request too large' } }); chunks.push(c); }
+    } catch (e) { return; }
+    let msg;
+    try { msg = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+    catch (e) { return reply(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+    const r = await answer(msg);
+    return r ? reply(res, 200, r) : reply(res, 202);
+  });
+  server.requestTimeout = 120000;
+  server.listen(port, host, () => log(`หอไตร MCP ${VERSION} · http://${host}:${port}/mcp · data: ${BASE}`));
+  init().catch(e => log('load failed:', e.message));
+  // Load every Thai volume in the background, so the first full-text search after a cold start is quick.
+  if (process.env.HOTRAI_PRELOAD !== '0') init().then(async () => { for (let v = 1; v <= 45; v++) await loadVol('th', v).catch(() => {}); log('preloaded ฉบับหลวง'); }).catch(() => {});
+}
